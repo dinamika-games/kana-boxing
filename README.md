@@ -5,10 +5,16 @@ Box and learn the letters of the Japanese alphabet.
 A kana shows up — hiragana or katakana — with four readings, all of them real readings (Hepburn: shi, chi, tsu, fu): the right one, that of a kana which looks or sounds alike, and two of other kana of the level.
 Each reading sits on a punch: **left hook, right hook, left uppercut, right uppercut**.
 Throw the right punch in time, and your boxer lands it on the opponent; pick wrong or too late, and you take one on the chin.
-Knock out the opponent to win the level and open the next one.
+Beat the opponent to win the level and open the next one.
 
 * **Motion controls:** stand 2.5–3 m in front of the webcam, with your whole body in the picture, and really throw the punches.
   The vision is that of [Auslender](../auslender): RTMO finds you, RTMPose-t follows you on every frame, and Auslender's trained move classifier (XGBoost) recognizes the hooks and uppercuts.
+  The networks run on the graphics card where the browser offers WebGPU, else on the CPU.
+  WebGPU is off by default in Chrome on Linux: enable `chrome://flags/#enable-unsafe-webgpu` and `chrome://flags/#enable-vulkan`.
+  The worker reads the camera straight from its stream and always takes the newest frame.
+* In the dialogues (the levels, the results, the pause), you point with a raised hand instead: YOLOX-Body-Head-Hand (nano, also from Auslender) finds your head and hands, and the reach of your arm around your head maps onto the whole screen.
+  The cursor sticks to the nearest button; hold it there for a second to press it.
+  The fight uses only the pose, the dialogues only YOLOX.
   Without a camera, use the keys (Q, E, A, D or 1–4) or tap the readings.
 * **The time to answer adapts to you:** it shrinks as you answer quickly and grows when the clock beats you; the camera gets more time than the keys.
 * **The kana you miss come back more often**, and each level mixes in the kana of the levels before it.
@@ -41,6 +47,6 @@ The code:
 
 * `src/vision/`: the pose estimation and the move classifier, ported from Auslender's `scenes/vision/core/` (C#); they run in a web worker.
 * `src/kana/`: the kana, the levels, the questions and the adaptive timing.
-* `src/game/`: the arena, the boxers (procedural, posed by inverse kinematics), the sounds (synthesized) and the fight.
+* `src/game/`: the arena, the boxers (faceted polygons, posed by inverse kinematics), the sounds (synthesized) and the fight.
 * `src/storage.ts`: the sessions.
-* `public/models/`: the models, from Auslender, with their licenses (RTMO and RTMPose: Apache-2.0).
+* `public/models/`: the models, from Auslender, with their licenses (RTMO, RTMPose and YOLOX: Apache-2.0).

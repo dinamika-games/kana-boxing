@@ -1,4 +1,4 @@
-// A boxer, built from simple shapes and moved by poses: the torso twists and
+// A boxer, built of faceted polygons and moved by poses: the torso twists and
 // leans, the head snaps, and the arms and legs follow their gloves and feet by
 // two-bone inverse kinematics. The poses are a handful of numbers, so the
 // moves are keyframes which blend smoothly into each other.
@@ -138,7 +138,7 @@ export interface Move {
   keys: Key[];
   /** When the blow lands, in seconds from the start. */
   impact?: number;
-  /** Stay in the last pose (the knockout). */
+  /** Stay in the last pose (the victory). */
   hold?: boolean;
 }
 
@@ -174,18 +174,6 @@ export const MOVES = {
     [0.35, pose({ pitch: -0.4, lean: -0.15, stepZ: -0.25 })],
     [0.7, GUARD],
   ]),
-  knockout: moveOf(
-    [
-      [0, GUARD],
-      [0.12, pose({ pitch: -0.8, lean: -0.4, stepZ: -0.2, gloveL: [0.45, 0.6, 0.1], gloveR: [-0.45, 0.6, 0.1] })],
-      [0.55, pose({ fall: 0.9, pitch: -0.6, lean: -0.3, stepZ: -0.35, gloveL: [0.55, 0.75, -0.1], gloveR: [-0.55, 0.7, -0.1], crouch: 0.15 })],
-      [0.8, pose({ fall: 1.52, pitch: -0.2, lean: -0.1, stepZ: -0.45, gloveL: [0.5, 0.55, -0.2], gloveR: [-0.55, 0.65, -0.15], crouch: 0.3 })],
-      [0.92, pose({ fall: 1.4, pitch: -0.3, lean: -0.1, stepZ: -0.47, gloveL: [0.55, 0.6, -0.15], gloveR: [-0.55, 0.7, -0.1], crouch: 0.3 })],
-      [1.05, pose({ fall: 1.5, pitch: -0.1, lean: -0.1, stepZ: -0.48, gloveL: [0.6, 0.5, -0.2], gloveR: [-0.6, 0.6, -0.15], crouch: 0.3 })],
-    ],
-    undefined,
-    true,
-  ),
   victory: moveOf(
     [
       [0, GUARD],
@@ -234,19 +222,90 @@ function placeBetween(mesh: THREE.Object3D, from: THREE.Vector3, to: THREE.Vecto
   mesh.scale.set(1, length, 1);
 }
 
+interface Ring {
+  y: number;
+  /** Half the width. */
+  w: number;
+  /** How far it reaches to the front (+z) and to the back. */
+  front: number;
+  back: number;
+  /** 1 for an ellipse; below 1, squarer. */
+  round: number;
+  /** Shift of the center along z. */
+  dz: number;
+}
+
+const ring = (y: number, w: number, front: number, back: number, round = 1, dz = 0): Ring => ({ y, w, front, back, round, dz });
+
+/**
+ * A faceted solid lofted through rings stacked along y, each with `sides`
+ * corners; closed at both ends unless `capped` is false.
+ */
+function loft(stack: readonly Ring[], sides: number, capped = true): THREE.BufferGeometry {
+  // NOTE: From the bottom up, so that the faces turn outwards.
+  const rings = stack[0].y > stack[stack.length - 1].y ? [...stack].reverse() : stack;
+  const positions: number[] = [];
+  const indices: number[] = [];
+  const signedPow = (v: number, p: number) => Math.sign(v) * Math.abs(v) ** p;
+  for (const r of rings) {
+    for (let i = 0; i < sides; i++) {
+      // NOTE: Start half a step off the axis, so that the front is a plane and not an edge.
+      const a = ((i + 0.5) / sides) * Math.PI * 2;
+      const s = signedPow(Math.sin(a), r.round);
+      const c = signedPow(Math.cos(a), r.round);
+      positions.push(r.w * s, r.y, r.dz + (c >= 0 ? r.front : r.back) * c);
+    }
+  }
+  for (let k = 0; k + 1 < rings.length; k++) {
+    for (let i = 0; i < sides; i++) {
+      const a = k * sides + i;
+      const b = k * sides + ((i + 1) % sides);
+      const c = a + sides;
+      const d = b + sides;
+      indices.push(a, b, c, b, d, c);
+    }
+  }
+  if (capped) {
+    const close = (k: number, flip: boolean) => {
+      const r = rings[k];
+      const center = positions.length / 3;
+      positions.push(0, r.y, r.dz);
+      for (let i = 0; i < sides; i++) {
+        const a = k * sides + i;
+        const b = k * sides + ((i + 1) % sides);
+        indices.push(...(flip ? [center, a, b] : [center, b, a]));
+      }
+    };
+    close(0, false);
+    close(rings.length - 1, true);
+  }
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
+  geometry.setIndex(indices);
+  geometry.computeVertexNormals();
+  return geometry;
+}
+
+function shadowedMesh(geometry: THREE.BufferGeometry, material: THREE.Material): THREE.Mesh {
+  const mesh = new THREE.Mesh(geometry, material);
+  mesh.castShadow = true;
+  mesh.receiveShadow = true;
+  return mesh;
+}
+
 export class Boxer {
   readonly root = new THREE.Group();
   readonly body = new THREE.Group();
   readonly pelvis = new THREE.Group();
   readonly chest = new THREE.Group();
   readonly head = new THREE.Group();
-  readonly gloves: [THREE.Mesh, THREE.Mesh];
+  readonly gloves: [THREE.Object3D, THREE.Object3D];
 
   private readonly upperArms: THREE.Mesh[] = [];
   private readonly forearms: THREE.Mesh[] = [];
   private readonly thighs: THREE.Mesh[] = [];
   private readonly shins: THREE.Mesh[] = [];
-  private readonly boots: THREE.Mesh[] = [];
+  private readonly boots: THREE.Object3D[] = [];
   private readonly flashMaterials: THREE.MeshStandardMaterial[] = [];
 
   private current: BoxerPose = GUARD;
@@ -261,138 +320,157 @@ export class Boxer {
   liveliness = 1;
 
   constructor(readonly looks: Looks) {
-    const material = (color: number, roughness = 0.6, metalness = 0) => {
-      const m = new THREE.MeshStandardMaterial({ color, roughness, metalness });
+    // NOTE: Faceted, as the polygon fighters of the old 3D sports games: flat
+    // shading shows every plane of the jaw and the muscles; only the gloves are
+    // smooth and glossy.
+    const material = (color: number, roughness = 0.6, metalness = 0, flatShading = true) => {
+      const m = new THREE.MeshStandardMaterial({ color, roughness, metalness, flatShading });
       this.flashMaterials.push(m);
       return m;
     };
-    const skin = material(looks.skin, 0.55);
+    const b = looks.bulk;
+    const skin = material(looks.skin, 0.62);
+    const shade = material(new THREE.Color(looks.skin).multiplyScalar(0.78).getHex(), 0.7);
     const trunks = material(looks.trunks, 0.35, 0.1);
     const trim = material(looks.trim, 0.3, 0.2);
-    const gloves = material(looks.gloves, 0.25, 0.05);
+    const gloveMaterial = new THREE.MeshPhysicalMaterial({ color: looks.gloves, roughness: 0.28, clearcoat: 1, clearcoatRoughness: 0.12 });
+    this.flashMaterials.push(gloveMaterial);
     const boots = material(looks.boots, 0.45);
-    const hair = material(looks.hair, 0.8);
-    const dark = new THREE.MeshStandardMaterial({ color: 0x111111, roughness: 0.3 });
-    const white = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.3 });
+    const hair = material(looks.hair, 0.75);
+    const dark = new THREE.MeshStandardMaterial({ color: 0x140c0a, roughness: 0.4, flatShading: true });
+    const white = new THREE.MeshStandardMaterial({ color: 0xf2f2f2, roughness: 0.35, flatShading: true });
 
     const shadowed = <T extends THREE.Mesh>(m: T): T => {
       m.castShadow = true;
       m.receiveShadow = true;
       return m;
     };
+    const add = (parent: THREE.Object3D, geometry: THREE.BufferGeometry, mat: THREE.Material, at: Vec = [0, 0, 0], rotation: Vec = [0, 0, 0]) => {
+      const mesh = shadowed(new THREE.Mesh(geometry, mat));
+      mesh.position.set(...at);
+      mesh.rotation.set(...rotation);
+      parent.add(mesh);
+      return mesh;
+    };
 
     this.root.add(this.body);
     this.body.add(this.pelvis);
     this.pelvis.add(this.chest);
 
-    // The trunks and the belt.
-    const shorts = shadowed(new THREE.Mesh(new THREE.CylinderGeometry(0.19 * looks.bulk, 0.22 * looks.bulk, 0.34, 20), trunks));
-    shorts.scale.z = 0.75;
-    shorts.position.y = -0.08;
-    this.pelvis.add(shorts);
-    const belt = shadowed(new THREE.Mesh(new THREE.CylinderGeometry(0.195 * looks.bulk, 0.195 * looks.bulk, 0.08, 20), trim));
-    belt.scale.z = 0.76;
-    belt.position.y = 0.1;
-    this.pelvis.add(belt);
-    const stripe = (sideX: number) => {
-      const s = new THREE.Mesh(new THREE.BoxGeometry(0.02, 0.3, 0.06), trim);
-      s.position.set(sideX * 0.205 * looks.bulk, -0.08, 0);
-      this.pelvis.add(s);
-    };
-    stripe(1);
-    stripe(-1);
+    // The trunks, flared over the thighs, with the waistband and the stripes.
+    add(this.pelvis, loft([ring(0.13, 0.165 * b, 0.12 * b, 0.12 * b), ring(0.0, 0.19 * b, 0.13 * b, 0.14 * b), ring(-0.14, 0.225 * b, 0.15 * b, 0.155 * b), ring(-0.27, 0.235 * b, 0.155 * b, 0.155 * b)], 12), trunks);
+    add(this.pelvis, loft([ring(0.06, 0.183 * b, 0.128 * b, 0.135 * b), ring(0.16, 0.172 * b, 0.124 * b, 0.126 * b)], 12, false), trim);
+    for (const sx of [1, -1]) {
+      add(this.pelvis, new THREE.BoxGeometry(0.025, 0.31, 0.07), trim, [sx * 0.222 * b, -0.12, 0], [0, 0, sx * 0.1]);
+    }
 
-    // The torso.
+    // The torso: a V from the narrow waist to the broad chest, with the planes of the pecs and the abs.
     this.chest.position.y = 0.12;
-    const torso = shadowed(new THREE.Mesh(new THREE.CapsuleGeometry(0.16, 0.26, 8, 20), skin));
-    torso.scale.set(1.32 * looks.bulk, 1, 0.78 * looks.bulk);
-    torso.position.y = 0.25;
-    this.chest.add(torso);
-    const pecs = shadowed(new THREE.Mesh(new THREE.SphereGeometry(0.1, 16, 12), skin));
-    pecs.scale.set(2.1 * looks.bulk, 0.9, 0.9 * looks.bulk);
-    pecs.position.set(0, 0.36, 0.08 * looks.bulk);
-    this.chest.add(pecs);
+    add(
+      this.chest,
+      loft(
+        [
+          ring(-0.02, 0.15 * b, 0.1 * b, 0.095 * b),
+          ring(0.12, 0.16 * b, 0.105 * b, 0.1 * b),
+          ring(0.25, 0.195 * b, 0.115 * b, 0.105 * b),
+          ring(0.37, 0.225 * b, 0.12 * b, 0.11 * b),
+          ring(0.46, 0.215 * b, 0.1 * b, 0.1 * b),
+          ring(0.52, 0.12 * b, 0.07 * b, 0.075 * b),
+          ring(0.58, 0.06, 0.05, 0.05),
+        ],
+        10,
+      ),
+      skin,
+    );
     for (const sx of [1, -1]) {
-      const shoulder = shadowed(new THREE.Mesh(new THREE.SphereGeometry(0.085 * looks.bulk, 16, 12), skin));
-      shoulder.position.set(sx * SHOULDER_X * looks.bulk, SHOULDER_Y, 0);
-      this.chest.add(shoulder);
+      // The pecs: slabs tilted down and out.
+      add(this.chest, new THREE.BoxGeometry(0.17 * b, 0.12, 0.06), skin, [sx * 0.088 * b, 0.36, 0.1 * b], [0.22, sx * 0.22, sx * 0.06]);
+      // The abs: three pairs of blocks.
+      for (let row = 0; row < 3; row++) {
+        add(this.chest, new THREE.BoxGeometry(0.068 * b, 0.065, 0.04), row === 2 ? shade : skin, [sx * 0.04 * b, 0.22 - row * 0.075, 0.088 * b], [0.05 * row, sx * 0.12, 0]);
+      }
+      // The shoulders: faceted balls of muscle.
+      const deltoid = add(this.chest, new THREE.IcosahedronGeometry(0.08 * b, 1), skin, [sx * SHOULDER_X * b, SHOULDER_Y + 0.01, 0]);
+      deltoid.scale.set(1, 0.95, 0.95);
+      // The trapezius, sloping to the neck.
+      add(this.chest, new THREE.BoxGeometry(0.12 * b, 0.05, 0.1), skin, [sx * 0.1 * b, 0.53, -0.015], [0, 0, sx * -0.45]);
     }
-    const neck = shadowed(new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.07, 0.12, 12), skin));
-    neck.position.y = 0.56;
-    this.chest.add(neck);
+    add(this.chest, new THREE.CylinderGeometry(0.058, 0.072, 0.14, 7), skin, [0, 0.6, 0]);
 
-    // The head.
-    this.head.position.y = 0.66;
+    // The head: a chiselled block with a square jaw and a jutting chin.
+    this.head.position.y = 0.67;
+    // NOTE: A little large, as in the fighting games, so that the face reads from afar.
+    this.head.scale.setScalar(1.15);
     this.chest.add(this.head);
-    const skull = shadowed(new THREE.Mesh(new THREE.SphereGeometry(0.115, 24, 18), skin));
-    skull.scale.set(0.92, 1.08, 1);
-    this.head.add(skull);
-    const jaw = shadowed(new THREE.Mesh(new THREE.SphereGeometry(0.085, 16, 12), skin));
-    jaw.scale.set(1, 0.8, 1);
-    jaw.position.set(0, -0.06, 0.03);
-    this.head.add(jaw);
+    add(
+      this.head,
+      loft(
+        [
+          ring(-0.13, 0.04, 0.115, -0.02, 0.6),
+          ring(-0.1, 0.082, 0.11, 0.035, 0.45),
+          ring(-0.055, 0.092, 0.11, 0.075, 0.5),
+          ring(0.0, 0.1, 0.112, 0.1, 0.6),
+          ring(0.05, 0.103, 0.12, 0.108, 0.6),
+          ring(0.1, 0.094, 0.1, 0.106, 0.7),
+          ring(0.14, 0.065, 0.065, 0.085, 0.8),
+          ring(0.16, 0.025, 0.02, 0.04, 1),
+        ],
+        10,
+      ),
+      skin,
+    );
+    // The brow, the nose and the cheekbones: planes which catch the light.
+    add(this.head, new THREE.BoxGeometry(0.2, 0.03, 0.045), shade, [0, 0.048, 0.1], [-0.35, 0, 0]);
+    const nose = add(this.head, new THREE.ConeGeometry(0.026, 0.085, 3), skin, [0, 0.0, 0.122], [0.35, 0, Math.PI]);
+    nose.scale.set(1, 1, 1.2);
     for (const sx of [1, -1]) {
-      const eye = new THREE.Mesh(new THREE.SphereGeometry(0.018, 10, 8), white);
-      eye.position.set(sx * 0.04, 0.015, 0.1);
-      this.head.add(eye);
-      const pupil = new THREE.Mesh(new THREE.SphereGeometry(0.01, 8, 6), dark);
-      pupil.position.set(sx * 0.04, 0.015, 0.115);
-      this.head.add(pupil);
-      const brow = new THREE.Mesh(new THREE.BoxGeometry(0.045, 0.012, 0.015), hair);
-      brow.position.set(sx * 0.042, 0.045, 0.108);
-      brow.rotation.z = sx * -0.25;
-      this.head.add(brow);
-      const ear = shadowed(new THREE.Mesh(new THREE.SphereGeometry(0.025, 8, 8), skin));
-      ear.scale.set(0.5, 1, 0.8);
-      ear.position.set(sx * 0.108, 0, 0);
-      this.head.add(ear);
+      add(this.head, new THREE.BoxGeometry(0.045, 0.035, 0.03), skin, [sx * 0.068, -0.012, 0.096], [0.2, sx * 0.55, 0]);
+      // The eyes: narrow and fierce, under the brow.
+      add(this.head, new THREE.BoxGeometry(0.036, 0.013, 0.01), white, [sx * 0.042, 0.022, 0.116], [0, sx * 0.18, sx * -0.18]);
+      add(this.head, new THREE.BoxGeometry(0.013, 0.013, 0.01), dark, [sx * 0.038, 0.022, 0.121], [0, sx * 0.18, 0]);
+      const ear = add(this.head, new THREE.IcosahedronGeometry(0.03, 0), skin, [sx * 0.1, 0.0, -0.005]);
+      ear.scale.set(0.45, 1, 0.75);
     }
-    const nose = new THREE.Mesh(new THREE.ConeGeometry(0.018, 0.04, 8), skin);
-    nose.rotation.x = Math.PI / 2;
-    nose.position.set(0, -0.01, 0.12);
-    this.head.add(nose);
-    const mouth = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.008, 0.01), dark);
-    mouth.position.set(0, -0.055, 0.105);
-    this.head.add(mouth);
-    this.addHair(looks, hair);
+    add(this.head, new THREE.BoxGeometry(0.06, 0.009, 0.012), dark, [0, -0.068, 0.11]);
+    this.addHair(looks, hair, white);
     if (looks.band !== null) {
-      const band = new THREE.Mesh(new THREE.TorusGeometry(0.108, 0.014, 8, 24), material(looks.band, 0.4));
-      band.rotation.x = Math.PI / 2;
-      band.position.y = 0.05;
-      band.scale.set(0.95, 1.05, 1);
-      this.head.add(band);
+      add(this.head, loft([ring(0.055, 0.106, 0.124, 0.112, 0.6), ring(0.085, 0.1, 0.11, 0.111, 0.65)], 10, false), material(looks.band, 0.4));
     }
 
-    // The limbs: capsules of unit length, stretched between the joints every frame.
-    const limb = (radius: number, mat: THREE.Material) => {
-      const geometry = new THREE.CapsuleGeometry(radius, 1, 6, 12);
-      geometry.scale(1, 1 / (1 + 2 * radius), 1);
-      const mesh = shadowed(new THREE.Mesh(geometry, mat));
+    // The limbs: faceted, with the bulge of the muscle, of unit length, stretched between the joints every frame.
+    const limb = (profile: [number, number][], mat: THREE.Material) => {
+      const mesh = shadowed(new THREE.Mesh(loft(profile.map(([y, r]) => ring(y, r, r, r, 0.7)), 8), mat));
       this.body.add(mesh);
       return mesh;
     };
     for (let i = 0; i < 2; i++) {
-      this.upperArms.push(limb(0.055 * looks.bulk, skin));
-      this.forearms.push(limb(0.048 * looks.bulk, skin));
-      this.thighs.push(limb(0.075, skin));
-      this.shins.push(limb(0.058, skin));
-      const boot = shadowed(new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.16, 0.24), boots));
-      boot.geometry.translate(0, 0.08, 0.04);
+      this.upperArms.push(limb([[-0.58, 0.04 * b], [-0.45, 0.068 * b], [-0.1, 0.078 * b], [0.25, 0.064 * b], [0.5, 0.05 * b], [0.6, 0.03 * b]], skin));
+      this.forearms.push(limb([[-0.58, 0.035 * b], [-0.45, 0.055 * b], [-0.2, 0.064 * b], [0.25, 0.05 * b], [0.55, 0.042 * b], [0.6, 0.03 * b]], skin));
+      this.thighs.push(limb([[-0.55, 0.055], [-0.4, 0.085], [-0.05, 0.088], [0.35, 0.068], [0.52, 0.058], [0.58, 0.04]], skin));
+      this.shins.push(limb([[-0.55, 0.045], [-0.42, 0.064], [-0.2, 0.072], [0.25, 0.048], [0.5, 0.043], [0.55, 0.03]], skin));
+      // The boots: high tops on a sole.
+      const boot = new THREE.Group();
+      add(boot, new THREE.BoxGeometry(0.12, 0.03, 0.27), dark, [0, 0.015, 0.045]);
+      const foot = add(boot, loft([ring(0.03, 0.06, 0.18, 0.08, 0.6), ring(0.1, 0.055, 0.1, 0.075, 0.6)], 8), boots);
+      foot.position.z = 0.02;
+      add(boot, loft([ring(0.06, 0.066, 0.07, 0.07, 0.7), ring(0.24, 0.062, 0.062, 0.062, 0.7)], 8), boots);
+      add(boot, loft([ring(0.22, 0.066, 0.066, 0.066, 0.7), ring(0.27, 0.064, 0.064, 0.064, 0.7)], 8, false), white);
       this.body.add(boot);
       this.boots.push(boot);
-      const sock = new THREE.Mesh(new THREE.CylinderGeometry(0.062, 0.062, 0.05, 12), white);
-      sock.position.y = 0.18;
-      boot.add(sock);
     }
     const glove = () => {
-      const g = shadowed(new THREE.Mesh(new THREE.SphereGeometry(0.075, 20, 16), gloves));
-      g.scale.set(1.05, 1.0, 1.25);
-      const thumb = new THREE.Mesh(new THREE.SphereGeometry(0.03, 10, 8), gloves);
-      thumb.position.set(0, 0.045, 0.03);
+      const g = new THREE.Group();
+      const fist = shadowed(new THREE.Mesh(new THREE.SphereGeometry(0.092, 28, 20), gloveMaterial));
+      fist.scale.set(1.0, 0.95, 1.2);
+      g.add(fist);
+      const thumb = shadowed(new THREE.Mesh(new THREE.SphereGeometry(0.036, 16, 12), gloveMaterial));
+      thumb.scale.set(1, 1, 1.5);
+      thumb.position.set(0, 0.062, 0.02);
+      thumb.rotation.x = -0.4;
       g.add(thumb);
-      const cuff = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.06, 0.07, 14), white);
+      const cuff = shadowed(new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.068, 0.1, 16), new THREE.MeshPhysicalMaterial({ color: 0xffffff, roughness: 0.35, clearcoat: 0.6 })));
       cuff.rotation.x = Math.PI / 2;
-      cuff.position.z = -0.085;
+      cuff.position.z = -0.115;
       g.add(cuff);
       this.body.add(g);
       return g;
@@ -403,43 +481,53 @@ export class Boxer {
     this.apply(GUARD);
   }
 
-  private addHair(looks: Looks, hair: THREE.Material): void {
-    const cap = (scale: Vec, y: number) => {
-      const m = new THREE.Mesh(new THREE.SphereGeometry(0.12, 20, 12, 0, Math.PI * 2, 0, Math.PI / 2), hair);
-      m.scale.set(...scale);
-      m.position.y = y;
-      m.rotation.x = -0.25;
-      this.head.add(m);
-      return m;
-    };
+  private addHair(looks: Looks, hair: THREE.Material, white: THREE.Material): void {
+    void white;
+    // NOTE: The hair follows the skull, a little larger, from the brow up.
+    const cap = (front: number, top: number) =>
+      this.head.add(
+        shadowedMesh(
+          loft(
+            [
+              ring(0.035, 0.108, 0.07 * front, 0.113, 0.6, -0.01),
+              ring(0.075, 0.106, 0.118 * front, 0.118, 0.6),
+              ring(0.12, 0.095, 0.1, 0.11, 0.75),
+              ring(0.15 + top, 0.06, 0.06, 0.08, 0.85),
+              ring(0.17 + top, 0.02, 0.02, 0.03, 1),
+            ],
+            10,
+          ),
+          hair,
+        ),
+      );
     switch (looks.hairStyle) {
       case "short":
-        cap([0.98, 1.0, 1.05], 0.012);
+        cap(1, 0);
         break;
       case "mohawk": {
         for (let i = 0; i < 6; i++) {
-          const spike = new THREE.Mesh(new THREE.ConeGeometry(0.022, 0.1, 6), hair);
+          const spike = shadowedMesh(new THREE.ConeGeometry(0.028, 0.12, 4), hair);
           const a = -0.9 + i * 0.4;
-          spike.position.set(0, 0.11 * Math.cos(a) + 0.02, -0.11 * Math.sin(a));
+          spike.position.set(0, 0.12 * Math.cos(a) + 0.03, -0.11 * Math.sin(a));
           spike.rotation.x = -a;
           this.head.add(spike);
         }
         break;
       }
       case "topknot": {
-        cap([0.98, 0.95, 1.05], 0.012);
-        const knot = new THREE.Mesh(new THREE.SphereGeometry(0.04, 12, 10), hair);
-        knot.position.set(0, 0.14, -0.04);
+        cap(1, -0.01);
+        const knot = shadowedMesh(new THREE.IcosahedronGeometry(0.045, 0), hair);
+        knot.position.set(0, 0.17, -0.05);
         this.head.add(knot);
         break;
       }
       case "spiky": {
-        cap([1.0, 1.0, 1.05], 0.012);
+        cap(1, 0.01);
         for (let i = 0; i < 9; i++) {
-          const spike = new THREE.Mesh(new THREE.ConeGeometry(0.03, 0.09, 6), hair);
+          const spike = shadowedMesh(new THREE.ConeGeometry(0.036, 0.11, 4), hair);
           const a = (i / 9) * Math.PI * 2;
-          spike.position.set(Math.cos(a) * 0.07, 0.11, Math.sin(a) * 0.06 - 0.02);
-          spike.rotation.set(Math.sin(a) * 0.6, 0, -Math.cos(a) * 0.6);
+          spike.position.set(Math.cos(a) * 0.075, 0.13, Math.sin(a) * 0.065 - 0.02);
+          spike.rotation.set(Math.sin(a) * 0.7, 0, -Math.cos(a) * 0.7);
           this.head.add(spike);
         }
         break;
@@ -563,7 +651,7 @@ export class Boxer {
       placeBetween(this.forearms[i], elbow, wrist);
       const glove = this.gloves[i];
       const along = wrist.clone().sub(elbow).normalize();
-      glove.position.copy(wrist).addScaledVector(along, 0.05);
+      glove.position.copy(wrist).addScaledVector(along, 0.075);
       glove.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), along);
     });
 

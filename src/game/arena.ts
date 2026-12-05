@@ -1,7 +1,7 @@
 // The arena: a raised ring with its canvas, posts, turnbuckles and three
-// ropes, the lighting truss with the spotlights and their beams, the stands
-// full of a cheering crowd with camera flashes, and the broadcast camera which
-// follows the fight, shakes on the blows and circles the knockout.
+// ropes in the dark under a spotlight, and the broadcast camera which follows
+// the fight, shakes on the blows and circles the winner. Nothing around the
+// ring: the pose models need the computer more than a crowd does.
 
 import * as THREE from "three";
 import { Boxer, type Looks } from "./boxer";
@@ -38,26 +38,23 @@ export class Arena {
   player: Boxer;
   opponent: Boxer;
 
-  private crowd!: THREE.InstancedMesh;
-  private crowdBase: { x: number; y: number; z: number; phase: number; rot: number }[] = [];
-  private flashes!: THREE.Points;
   private sparks: Spark[] = [];
   private rings: Ring[] = [];
-  private beams: THREE.Mesh[] = [];
   private shake = 0;
   private time = 0;
   /** How excited the crowd is, 0 to 1; decays. */
   excitement = 0.2;
-  /** The camera: "fight" follows the two; "ko" circles the fallen; "intro" sweeps in. */
-  cameraMode: "fight" | "ko" | "intro" | "menu" = "menu";
+  /** The camera: "fight" follows the two; "win" circles the winner; "intro" sweeps in. */
+  cameraMode: "fight" | "win" | "intro" | "menu" = "menu";
   private cameraTime = 0;
   private focus = new THREE.Vector3(0, PLATFORM + 1.3, 0);
   private zoom = 0;
-  private koTarget = new THREE.Vector3();
+  private winTarget = new THREE.Vector3();
 
   constructor(container: HTMLElement, playerLooks: Looks, opponentLooks: Looks) {
     this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: "high-performance" });
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    // NOTE: The pose models need the computer as much as the picture does: keep the pixels few.
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.25));
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -70,7 +67,6 @@ export class Arena {
 
     this.buildLights();
     this.buildRing();
-    this.buildStands();
 
     this.player = new Boxer(playerLooks);
     this.opponent = new Boxer(opponentLooks);
@@ -114,61 +110,18 @@ export class Arena {
     key.position.set(0, 11, 2.5);
     key.target.position.set(0, PLATFORM, 0);
     key.castShadow = true;
-    key.shadow.mapSize.set(2048, 2048);
+    key.shadow.mapSize.set(1024, 1024);
     key.shadow.bias = -0.0002;
     key.shadow.camera.near = 4;
     key.shadow.camera.far = 20;
     this.scene.add(key, key.target);
 
-    const colors = [0x6fa8ff, 0xff5a7a, 0x6fa8ff, 0xff5a7a];
-    for (let i = 0; i < 4; i++) {
-      const a = (i / 4) * Math.PI * 2 + Math.PI / 4;
-      const spot = new THREE.SpotLight(colors[i], 45, 30, 0.35, 0.6, 1.5);
-      spot.position.set(Math.cos(a) * 6, 9, Math.sin(a) * 6);
-      spot.target.position.set(0, PLATFORM, 0);
-      this.scene.add(spot, spot.target);
-
-      // NOTE: A faint cone of light through the haze, as on fight night.
-      const length = spot.position.distanceTo(spot.target.position);
-      const beam = new THREE.Mesh(
-        new THREE.ConeGeometry(1.9, length, 32, 1, true),
-        new THREE.MeshBasicMaterial({
-          color: colors[i],
-          transparent: true,
-          opacity: 0.05,
-          blending: THREE.AdditiveBlending,
-          depthWrite: false,
-          side: THREE.DoubleSide,
-        }),
-      );
-      beam.geometry.translate(0, -length / 2, 0);
-      beam.position.copy(spot.position);
-      beam.lookAt(spot.target.position);
-      beam.rotateX(-Math.PI / 2);
-      this.scene.add(beam);
-      this.beams.push(beam);
-    }
-
-    // The truss above the ring, with its lamps.
-    const truss = new THREE.MeshStandardMaterial({ color: 0x222228, metalness: 0.8, roughness: 0.4 });
-    const lamp = new THREE.MeshBasicMaterial({ color: 0xfff6e0 });
-    for (const [w, d, x, z] of [
-      [8, 0.25, 0, 3.6],
-      [8, 0.25, 0, -3.6],
-      [0.25, 7.2, 3.9, 0],
-      [0.25, 7.2, -3.9, 0],
-    ]) {
-      const beam = new THREE.Mesh(new THREE.BoxGeometry(w, 0.25, d), truss);
-      beam.position.set(x, 9.4, z);
-      this.scene.add(beam);
-    }
-    for (let i = -3; i <= 3; i++) {
-      for (const z of [3.6, -3.6]) {
-        const l = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.16, 0.25, 12), lamp);
-        l.position.set(i * 1.1, 9.15, z);
-        this.scene.add(l);
-      }
-    }
+    // NOTE: Colored rims from two sides, as directional lights: far cheaper than spotlights.
+    const blue = new THREE.DirectionalLight(0x6fa8ff, 1.4);
+    blue.position.set(-6, 8, -4);
+    const red = new THREE.DirectionalLight(0xff5a7a, 1.4);
+    red.position.set(6, 8, 4);
+    this.scene.add(blue, red);
   }
 
   private buildRing(): void {
@@ -294,69 +247,6 @@ export class Arena {
     this.scene.add(ground);
   }
 
-  private buildStands(): void {
-    const tiers = 9;
-    const seatMaterial = new THREE.MeshStandardMaterial({ color: 0x15161f, roughness: 0.9 });
-    const positions: { x: number; y: number; z: number; rot: number }[] = [];
-    for (let side = 0; side < 4; side++) {
-      const angle = (side * Math.PI) / 2;
-      const ax = Math.cos(angle);
-      const az = Math.sin(angle);
-      for (let tier = 0; tier < tiers; tier++) {
-        const distance = 7 + tier * 0.9;
-        const height = tier * 0.55;
-        const width = 2 * distance;
-        const step = new THREE.Mesh(new THREE.BoxGeometry(width, 0.55, 0.9), seatMaterial);
-        step.position.set(ax * distance, height + 0.27, az * distance);
-        step.rotation.y = -angle + Math.PI / 2;
-        step.receiveShadow = true;
-        this.scene.add(step);
-        for (let s = -width / 2 + 0.4; s < width / 2 - 0.4; s += 0.55) {
-          if (Math.random() < 0.12) {
-            continue;
-          }
-          const tx = -az * s;
-          const tz = ax * s;
-          positions.push({ x: ax * distance + tx, y: height + 0.55, z: az * distance + tz, rot: angle + Math.PI / 2 });
-        }
-      }
-    }
-
-    // NOTE: Each fan is a torso with a head, one instanced mesh for all of them.
-    const fan = new THREE.CapsuleGeometry(0.17, 0.35, 4, 8);
-    fan.translate(0, 0.35, 0);
-    const head = new THREE.SphereGeometry(0.12, 8, 6);
-    head.translate(0, 0.78, 0);
-    const merged = mergeGeometries([fan, head]);
-    this.crowd = new THREE.InstancedMesh(merged, new THREE.MeshStandardMaterial({ roughness: 0.8 }), positions.length);
-    const palette = [0xc0392b, 0x2980b9, 0xf1c40f, 0x27ae60, 0x8e44ad, 0xecf0f1, 0x34495e, 0xe67e22, 0x16a085, 0xd35400];
-    const color = new THREE.Color();
-    positions.forEach((p, i) => {
-      this.crowdBase.push({ ...p, phase: Math.random() * Math.PI * 2 });
-      color.setHex(palette[i % palette.length]).multiplyScalar(0.45 + Math.random() * 0.4);
-      this.crowd.setColorAt(i, color);
-    });
-    this.scene.add(this.crowd);
-
-    // The camera flashes in the stands.
-    const count = 60;
-    const flashGeometry = new THREE.BufferGeometry();
-    flashGeometry.setAttribute("position", new THREE.BufferAttribute(new Float32Array(count * 3), 3));
-    this.flashes = new THREE.Points(
-      flashGeometry,
-      new THREE.PointsMaterial({
-        color: 0xffffff,
-        size: 0.35,
-        transparent: true,
-        opacity: 0.9,
-        blending: THREE.AdditiveBlending,
-        depthWrite: false,
-        map: glowTexture(),
-      }),
-    );
-    this.scene.add(this.flashes);
-  }
-
   /** Burst sparks (and a shock ring) where a blow lands. */
   impact(at: THREE.Vector3, color = 0xffd23f, strength = 1): void {
     const count = Math.round(40 * strength);
@@ -397,11 +287,11 @@ export class Arena {
     this.excitement = Math.min(1, this.excitement + 0.35 * strength);
   }
 
-  knockoutCamera(fallen: Boxer): void {
-    this.cameraMode = "ko";
+  /** Circle the winner, who celebrates. */
+  winnerCamera(winner: Boxer): void {
+    this.cameraMode = "win";
     this.cameraTime = 0;
-    // NOTE: The fallen boxer lies on their back, behind where they stood: look at their middle.
-    this.koTarget.copy(fallen.root.localToWorld(new THREE.Vector3(0, 0.3, -1.1)));
+    this.winTarget.copy(winner.root.localToWorld(new THREE.Vector3(0, 1.45, 0)));
   }
 
   setCamera(mode: "fight" | "intro" | "menu"): void {
@@ -415,36 +305,6 @@ export class Arena {
     this.player.update(dt);
     this.opponent.update(dt);
     this.excitement = Math.max(0.15, this.excitement - dt * 0.15);
-
-    // The crowd bobs, and jumps when excited.
-    const m = new THREE.Matrix4();
-    const q = new THREE.Quaternion();
-    const s = new THREE.Vector3(1, 1, 1);
-    const position = new THREE.Vector3();
-    this.crowdBase.forEach((b, i) => {
-      const jump = Math.max(0, Math.sin(this.time * (5 + (i % 5)) + b.phase)) * 0.22 * this.excitement;
-      position.set(b.x, b.y + jump, b.z);
-      q.setFromAxisAngle(new THREE.Vector3(0, 1, 0), -b.rot + Math.sin(this.time + b.phase) * 0.2);
-      m.compose(position, q, s);
-      this.crowd.setMatrixAt(i, m);
-    });
-    this.crowd.instanceMatrix.needsUpdate = true;
-
-    // The flashes: a few at a time, more when the crowd is excited.
-    const flash = this.flashes.geometry.getAttribute("position") as THREE.BufferAttribute;
-    for (let i = 0; i < flash.count; i++) {
-      if (Math.random() < 0.02 + this.excitement * 0.1) {
-        const b = this.crowdBase[Math.floor(Math.random() * this.crowdBase.length)];
-        flash.setXYZ(i, b.x, b.y + 0.9, b.z);
-      } else if (Math.random() < 0.3) {
-        flash.setXYZ(i, 0, -50, 0);
-      }
-    }
-    flash.needsUpdate = true;
-
-    this.beams.forEach((beam, i) => {
-      (beam.material as THREE.MeshBasicMaterial).opacity = 0.04 + 0.02 * Math.sin(this.time * 0.7 + i) + this.excitement * 0.03;
-    });
 
     for (const spark of [...this.sparks]) {
       spark.life -= dt * 1.6;
@@ -497,23 +357,26 @@ export class Arena {
         const e = 1 - Math.pow(1 - k, 3);
         const a = (1 - e) * 1.6;
         // NOTE: It ends exactly where the fight camera starts.
-        const r = 7.5 - (7.5 - (portrait ? 5.6 : 4.6)) * e;
-        eye.set(Math.sin(a) * r - 0.7 * e, PLATFORM + 2.4 - 0.7 * e, Math.cos(a) * r);
-        look.set(0.05 * e, PLATFORM + 1.25, 0);
+        const r = 7.5 - (7.5 - (portrait ? 6.2 : 5.2)) * e;
+        eye.set(Math.sin(a) * r - 0.7 * e, PLATFORM + 2.4 - 0.6 * e, Math.cos(a) * r);
+        look.set(0.05 * e, PLATFORM + 1.25 + 0.17 * e, 0);
         break;
       }
       case "fight": {
-        // NOTE: The broadcast angle: from the side, a little in front of the player.
+        // NOTE: The broadcast angle: from the side, a little in front of the player,
+        // with the boxers low in the picture, under the kana and its answers.
         const breathe = Math.sin(this.time * 0.4) * 0.15;
-        const distance = (portrait ? 5.6 : 4.6) - this.zoom * 0.5;
-        eye.set(-0.7 + breathe, PLATFORM + 1.7 - this.zoom * 0.1, distance);
-        look.set(0.05, PLATFORM + 1.25, 0);
+        const distance = (portrait ? 6.2 : 5.2) - this.zoom * 0.5;
+        eye.set(-0.7 + breathe, PLATFORM + 1.8 - this.zoom * 0.1, distance);
+        look.set(0.05, PLATFORM + 1.42, 0);
         break;
       }
-      case "ko": {
-        const a = 0.6 + t * 0.35;
-        eye.set(this.koTarget.x + Math.sin(a) * 2.6, PLATFORM + 1.2 + Math.max(0, 1.4 - t * 0.5), this.koTarget.z + Math.cos(a) * 2.6);
-        look.copy(this.koTarget);
+      case "win": {
+        // NOTE: Swing round to the open side of the winner, away from the other, who would hide them.
+        const side = this.winTarget.x < 0 ? -1 : 1;
+        const a = side * (0.25 + Math.min(1, t * 0.25));
+        eye.set(this.winTarget.x + Math.sin(a) * 3.4, this.winTarget.y + 0.25, this.winTarget.z + Math.cos(a) * 3.4);
+        look.copy(this.winTarget);
         break;
       }
     }
@@ -547,22 +410,4 @@ function glowTexture(): THREE.Texture {
     });
   }
   return glow;
-}
-
-/** Merge geometries which have the same attributes (position, normal, uv). */
-function mergeGeometries(geometries: THREE.BufferGeometry[]): THREE.BufferGeometry {
-  const parts = geometries.map((g) => (g.index ? g.toNonIndexed() : g));
-  const merged = new THREE.BufferGeometry();
-  for (const name of ["position", "normal", "uv"]) {
-    const arrays = parts.map((g) => g.getAttribute(name).array as Float32Array);
-    const total = arrays.reduce((n, a) => n + a.length, 0);
-    const out = new Float32Array(total);
-    let offset = 0;
-    for (const a of arrays) {
-      out.set(a, offset);
-      offset += a.length;
-    }
-    merged.setAttribute(name, new THREE.BufferAttribute(out, parts[0].getAttribute(name).itemSize));
-  }
-  return merged;
 }

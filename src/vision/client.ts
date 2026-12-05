@@ -23,13 +23,18 @@ export class VisionClient {
   latest: PoseMessage | null = null;
   /** The frames per second the vision manages, smoothed. */
   rate = 0;
+  /** Where the networks run: on the graphics card (WebGPU) or on the CPU. */
+  backend: "webgpu" | "wasm" | null = null;
   readonly video: HTMLVideoElement;
   onMove: (move: Move) => void = () => {};
   onStatus: (state: VisionState, text: string) => void = () => {};
 
   private worker: Worker | null = null;
   private stream: MediaStream | null = null;
+  /** The copy of the camera track which the worker reads. */
+  private streamed: MediaStreamTrack | null = null;
   private wanted = false;
+  private pointingOn = false;
   private lastPoseAt = 0;
   private pump = 0;
 
@@ -54,8 +59,20 @@ export class VisionClient {
       this.worker = new Worker(new URL("./worker.ts", import.meta.url), { type: "module" });
       this.worker.onmessage = (event: MessageEvent<FromWorker>) => this.receive(event.data);
       this.worker.onerror = (event) => this.setState("failed", `The vision failed: ${event.message}`);
-      this.send({ type: "init", base: new URL(".", document.baseURI).href });
-      this.loop();
+      this.send({ type: "init", base: new URL(".", document.baseURI).href, origin: performance.timeOrigin });
+      if (this.pointingOn) {
+        this.send({ type: "pointing", on: true });
+      }
+      // NOTE: Hand the camera itself to the worker where we can: it then takes the frames as they come, not when the game loop gets round to it.
+      const Processor = (window as unknown as { MediaStreamTrackProcessor?: new (init: { track: MediaStreamTrack }) => { readable: ReadableStream<VideoFrame> } })
+        .MediaStreamTrackProcessor;
+      if (Processor !== undefined) {
+        this.streamed = this.stream.getVideoTracks()[0].clone();
+        const frames = new Processor({ track: this.streamed }).readable;
+        this.send({ type: "stream", frames }, [frames as unknown as Transferable]);
+      } else {
+        this.loop();
+      }
     } catch (error) {
       this.stop();
       this.setState("failed", error instanceof Error ? `No camera: ${error.message}` : "No camera.");
@@ -68,6 +85,8 @@ export class VisionClient {
     this.worker = null;
     this.stream?.getTracks().forEach((t) => t.stop());
     this.stream = null;
+    this.streamed?.stop();
+    this.streamed = null;
     this.latest = null;
     if (this.state !== "failed") {
       this.setState("off", "");
@@ -79,9 +98,22 @@ export class VisionClient {
     this.send({ type: "reset" });
   }
 
-  /** Whether the camera saw the player within the last second. */
+  /** Whether the camera saw the player within the last second (their pose, or their head while pointing). */
   get seesPlayer(): boolean {
-    return this.latest?.keypoints != null && now() - this.latest.timestamp < 1;
+    const seen = this.latest?.keypoints != null || (this.latest?.heads?.length ?? 0) > 0;
+    return seen && now() - this.latest!.timestamp < 1;
+  }
+
+  /** Whether the player points at the buttons (the hands) or boxes (the pose). */
+  get pointing(): boolean {
+    return this.pointingOn;
+  }
+
+  setPointing(on: boolean): void {
+    if (on !== this.pointingOn) {
+      this.pointingOn = on;
+      this.send({ type: "pointing", on });
+    }
   }
 
   private setState(state: VisionState, text: string): void {
@@ -100,7 +132,8 @@ export class VisionClient {
         this.setState("starting", message.text);
         break;
       case "ready":
-        this.setState("running", `Vision running (${message.threads} thread${message.threads > 1 ? "s" : ""})`);
+        this.backend = message.backend;
+        this.setState("running", message.backend === "webgpu" ? "Vision running on the graphics card" : `Vision running on the CPU (${message.threads} thread${message.threads > 1 ? "s" : ""})`);
         break;
       case "want":
         this.wanted = true;
@@ -131,8 +164,18 @@ export class VisionClient {
     }
     this.wanted = false;
     const timestamp = now();
+    // NOTE: A VideoFrame keeps the pixels of the camera where they are, so that the worker reads them cheaply.
+    if (typeof VideoFrame !== "undefined") {
+      try {
+        const image = new VideoFrame(this.video, { timestamp: Math.round(timestamp * 1e6) });
+        this.send({ type: "frame", image, timestamp }, [image]);
+        return;
+      } catch {
+        // NOTE: Not every browser makes a VideoFrame of a video element: fall back to a bitmap.
+      }
+    }
     createImageBitmap(this.video)
-      .then((bitmap) => this.send({ type: "frame", bitmap, timestamp }, [bitmap]))
+      .then((image) => this.send({ type: "frame", image, timestamp }, [image]))
       .catch(() => {
         this.wanted = true;
       });

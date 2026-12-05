@@ -10,6 +10,7 @@ import { OPPONENTS, PLAYER_LOOKS, opponentOf } from "./game/characters";
 import { Fight, escapeHtml, type FightResult } from "./game/fight";
 import { Sessions, recordWin, type Session } from "./storage";
 import { VisionClient, now, type Move } from "./vision/client";
+import { HandPointer, StickyTargets, type Point } from "./vision/pointer";
 
 const sessions = new Sessions();
 const sound = new Sound();
@@ -34,7 +35,8 @@ vision.onStatus = () => {
 
 function visionText(): string {
   if (vision.state === "running") {
-    return vision.seesPlayer ? `Camera: I see you · ${vision.rate.toFixed(0)} poses/s` : "Camera: step in front, the whole body in the picture";
+    const on = vision.backend === "webgpu" ? "GPU" : "CPU";
+    return vision.seesPlayer ? `Camera: I see you · ${vision.rate.toFixed(0)} poses/s on the ${on}` : "Camera: step in front, the whole body in the picture";
   }
   return vision.status || "Camera off";
 }
@@ -42,12 +44,18 @@ function visionText(): string {
 window.addEventListener("pointerdown", () => sound.unlock());
 window.addEventListener("keydown", () => sound.unlock());
 
+/** The countdown to the next level on the result screen, if any. */
+let autoNext = 0;
+const AUTO_NEXT_SECONDS = 15;
+
 function show(html: string): void {
+  clearInterval(autoNext);
   screen.innerHTML = html;
   screen.classList.add("visible");
 }
 
 function hide(): void {
+  clearInterval(autoNext);
   screen.classList.remove("visible");
   screen.innerHTML = "";
 }
@@ -64,7 +72,7 @@ function titleScreen(): void {
   show(`
     <div class="title-screen">
       <h1><span class="jp">かな</span> KANA BOXING <span class="jp">カナ</span></h1>
-      <p class="tagline">Read the letter. Throw the right punch. Knock them out.</p>
+      <p class="tagline">Read the letter. Throw the right punch. Win the fight.</p>
       <div class="menu">
         ${last ? `<button class="primary continue">Continue as ${escapeHtml(last.name)}</button>` : ""}
         <button class="${last ? "" : "primary"} sessions">${last ? "Sessions" : "Start"}</button>
@@ -240,19 +248,33 @@ function endFight(index: number, result: FightResult): void {
   const hasNext = result.won && index + 1 < levels.length;
   show(`
     <div class="panel-screen result ${result.won ? "won" : "lost"}">
-      <h2>${result.won ? "YOU WIN!" : "KNOCKED OUT"}</h2>
+      <h2>${result.won ? "YOU WIN!" : "YOU LOSE"}</h2>
       ${result.won ? `<div class="big-stars">${"★".repeat(result.stars)}${"☆".repeat(3 - result.stars)}</div>` : ""}
       <p>${result.hits} hits · ${result.misses} misses · best combo ${result.bestCombo}</p>
       ${opened ? `<p class="unlocked">Level ${index + 2} is open: ${escapeHtml(levels[index + 1].title)}</p>` : ""}
       ${!result.won ? "<p>The kana you missed come back more often. Get up and go again!</p>" : ""}
       <div class="menu">
-        ${hasNext ? '<button class="primary next">Next level</button>' : ""}
+        ${hasNext ? `<button class="primary next">Next level <span class="countdown">(${AUTO_NEXT_SECONDS})</span></button>` : ""}
         <button class="${hasNext ? "" : "primary"} again">${result.won ? "Fight again" : "Rematch"}</button>
         <button class="levels-button">Levels</button>
       </div>
     </div>`);
   on(".next", "click", () => startFight(index + 1));
   on(".again", "click", () => startFight(index));
+  if (hasNext) {
+    // NOTE: On to the next level by itself, so that the player can keep their fists up.
+    let left = AUTO_NEXT_SECONDS;
+    autoNext = window.setInterval(() => {
+      left--;
+      const countdown = screen.querySelector(".countdown");
+      if (countdown !== null) {
+        countdown.textContent = `(${left})`;
+      }
+      if (left <= 0) {
+        startFight(index + 1);
+      }
+    }, 1000);
+  }
   on(".levels-button", "click", () => {
     arena.player.resetPose();
     arena.opponent.resetPose();
@@ -313,9 +335,23 @@ function drawPanel(): void {
       g.fill();
     }
   }
+  if (pose?.heads && pose.hands && now() - pose.timestamp < 0.5) {
+    // NOTE: While pointing: the head and the hands which YOLOX sees.
+    const sx = w / pose.width;
+    const sy = h / pose.height;
+    const draw = (flat: number[], color: string) => {
+      g.strokeStyle = color;
+      g.lineWidth = 3;
+      for (let i = 0; i + 4 < flat.length; i += 5) {
+        g.strokeRect(flat[i] * sx, flat[i + 1] * sy, (flat[i + 2] - flat[i]) * sx, (flat[i + 3] - flat[i + 1]) * sy);
+      }
+    };
+    draw(pose.heads, "#7df9ff");
+    draw(pose.hands, "#ffd23f");
+  }
   g.restore();
 
-  let label = "READY";
+  let label = vision.pointing ? (point !== null ? "POINTING" : "RAISE A HAND") : "READY";
   let color = "#ffffff";
   if (vision.state !== "running") {
     label = vision.state === "failed" ? "NO CAMERA" : "LOADING…";
@@ -327,13 +363,75 @@ function drawPanel(): void {
     label = PUNCH_LABELS[lastMove.move.name as Punch] ?? lastMove.move.name.replace("_", " ").toUpperCase();
     color = "#ffd23f";
   }
-  g.font = "900 22px 'Arial Black', Impact, sans-serif";
+  g.font = "900 28px 'Arial Black', Impact, sans-serif";
   g.textAlign = "center";
-  g.lineWidth = 5;
+  g.lineWidth = 6;
   g.strokeStyle = "rgba(0,0,0,0.8)";
-  g.strokeText(label, w / 2, h - 14);
+  g.strokeText(label, w / 2, h - 16);
   g.fillStyle = color;
-  g.fillText(label, w / 2, h - 14);
+  g.fillText(label, w / 2, h - 16);
+}
+
+// ---------------------------------------------------------------- pointing with a hand
+
+// NOTE: In the dialogues the player points with a raised hand (YOLOX finds the
+// hands); in the fight they box (the pose). The cursor sticks to the nearest
+// button, and holding it there clicks.
+const pointer = new HandPointer();
+const sticky = new StickyTargets<HTMLElement>((el) => el.getBoundingClientRect());
+const cursor = document.createElement("div");
+cursor.className = "hand-cursor";
+document.body.appendChild(cursor);
+let pointedMessage: unknown = null;
+let point: Point | null = null;
+let hovered: HTMLElement | null = null;
+
+function clickTargets(): HTMLElement[] {
+  return [...document.querySelectorAll<HTMLElement>("#screen.visible button:not(:disabled), #hud .pause.visible button")].filter(
+    (el) => el.offsetWidth > 0 && el.offsetHeight > 0,
+  );
+}
+
+function updatePointing(dt: number): void {
+  const dialog = fight === null ? screen.classList.contains("visible") : fight.paused;
+  vision.setPointing(vision.state !== "off" && dialog);
+  const message = vision.latest;
+  if (!vision.pointing) {
+    point = null;
+    pointer.reset();
+  } else if (message !== null && message !== pointedMessage && message.heads !== null && message.hands !== null) {
+    pointedMessage = message;
+    point = pointer.update(message.timestamp, message.heads, message.hands);
+  } else if (message === null || now() - message.timestamp > 0.5) {
+    point = null;
+  }
+  const x = point === null ? null : point.x * window.innerWidth;
+  const y = point === null ? null : point.y * window.innerHeight;
+  const clicked = sticky.update(dt, x, y, clickTargets());
+  const stuck = sticky.stuck;
+  if (hovered !== stuck) {
+    hovered?.classList.remove("hand-hover");
+    stuck?.classList.add("hand-hover");
+    // NOTE: A long list scrolls the button under the hand into view.
+    stuck?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+    hovered = stuck;
+  }
+  stuck?.style.setProperty("--dwell", String(sticky.progress));
+  cursor.classList.toggle("visible", x !== null);
+  cursor.classList.toggle("stuck", stuck !== null);
+  if (x !== null && y !== null) {
+    // NOTE: Stuck, the cursor sits on the button: it is clear what holding still will click.
+    const r = stuck?.getBoundingClientRect();
+    const at = r === undefined ? { x, y } : { x: (r.left + r.right) / 2, y: (r.top + r.bottom) / 2 };
+    cursor.style.transform = `translate(${at.x}px, ${at.y}px)`;
+    cursor.style.setProperty("--dwell", String(sticky.progress));
+  }
+  if (clicked !== null) {
+    clicked.classList.remove("hand-hover");
+    hovered = null;
+    sound.unlock();
+    clicked.click();
+  }
 }
 
 // ---------------------------------------------------------------- the loop
@@ -347,6 +445,7 @@ function frame(time: number): void {
     fight?.update();
     arena.update(dt);
   }
+  updatePointing(dt);
   drawPanel();
   statusTimer += dt;
   if (statusTimer > 0.5) {
@@ -379,7 +478,7 @@ if (demo === "pose") {
   arena.setCamera("fight");
   (window as any).kb = { arena, step: (dt: number) => arena.update(dt) };
 } else if (demo === "fight") {
-  (window as any).kb = { arena };
+  (window as any).kb = { arena, get fight() { return fight; } };
   const s = sessions.last() ?? sessions.create("Demo");
   s.input = "keys";
   session = s;

@@ -1,5 +1,5 @@
 // The sounds, synthesized with WebAudio (nothing to download): the punches,
-// the whoosh, the bell, the crowd, the knockout.
+// the whoosh, the bell, the crowd, the fanfare.
 
 export class Sound {
   private context: AudioContext | null = null;
@@ -130,12 +130,6 @@ export class Sound {
         this.tone(f, 1.6, g, "sine", undefined, i * 0.35);
       }
     }
-  }
-
-  knockout(): void {
-    this.tone(70, 0.8, 1, "sine", 30);
-    this.noiseBurst(0.6, 200, 0.8);
-    this.cheer(1.5);
   }
 
   tick(): void {

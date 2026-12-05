@@ -39,6 +39,11 @@ const HIT_REACTION: Record<Punch, "hit_hook_left" | "hit_hook_right" | "hit_uppe
 
 export class Fight {
   private phase: Phase = "intro";
+
+  /** Whether the pause dialog is open (then the player points at its buttons). */
+  get paused(): boolean {
+    return this.phase === "paused";
+  }
   private quiz: Quiz;
   private question: Question | null = null;
   private shownAt = 0;
@@ -263,7 +268,7 @@ export class Fight {
       this.arena.opponent.hitFlash();
       this.sound.punch(critical);
       if (this.opponentHealth <= 0) {
-        this.knockout(true);
+        this.finish(true);
         return;
       }
       this.arena.opponent.play(HIT_REACTION[punch]);
@@ -295,7 +300,7 @@ export class Fight {
         void document.body.offsetWidth;
         document.body.classList.add("hurt");
         if (this.playerHealth <= 0.001) {
-          this.knockout(false);
+          this.finish(false);
           return;
         }
         this.arena.player.play(HIT_REACTION[counter]);
@@ -305,18 +310,21 @@ export class Fight {
     this.later(2100, () => this.ask());
   }
 
-  private knockout(won: boolean): void {
+  /** The end of the fight: no knockout, the winner celebrates. */
+  private finish(won: boolean): void {
     this.phase = "over";
     this.timers.forEach((t) => clearTimeout(t));
     this.timers = [];
-    const fallen = won ? this.arena.opponent : this.arena.player;
     const winner = won ? this.arena.player : this.arena.opponent;
-    fallen.play("knockout");
-    this.sound.knockout();
-    this.later(300, () => this.sound.bell(3));
-    this.arena.knockoutCamera(fallen);
-    this.announce("K.O.", "ko", 2600);
-    this.later(1300, () => winner.play("victory"));
+    // NOTE: Out of the way of the celebration.
+    this.hud.querySelector(".options")!.classList.add("gone");
+    this.sound.bell(3);
+    this.sound.cheer(won ? 1.5 : 0.6);
+    this.later(350, () => {
+      winner.play("victory");
+      this.arena.winnerCamera(winner);
+    });
+    this.announce(won ? "YOU WIN!" : "YOU LOSE", won ? "win" : "lose", 2600);
     this.result.won = won;
     this.result.stars = !won ? 0 : this.result.misses === 0 ? 3 : this.result.misses <= 2 ? 2 : 1;
     this.later(3600, () => {
@@ -379,10 +387,12 @@ export class Fight {
           <div class="bar opponent"><div class="trail"></div><div class="fill"></div></div>
         </div>
       </div>
-      <div class="kana-wrap"><div class="kana"></div><div class="script">${this.script === "hiragana" ? "HIRAGANA" : "KATAKANA"} · LEVEL ${this.levelIndex + 1}</div></div>
       <div class="hint"></div>
       <div class="banners"></div>
-      <div class="options ${this.mode}">${options}</div>
+      <div class="options ${this.mode}">
+        <div class="kana-wrap"><div class="kana"></div><div class="script">${this.script === "hiragana" ? "HIRAGANA" : "KATAKANA"} · LEVEL ${this.levelIndex + 1}</div></div>
+        ${options}
+      </div>
       <div class="pause"><div class="panel"><h2>PAUSED</h2><button class="resume">Resume</button><button class="leave">Leave the fight</button></div></div>
     `;
     this.hud.querySelectorAll<HTMLButtonElement>(".option").forEach((button) => {
