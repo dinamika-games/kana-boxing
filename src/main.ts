@@ -10,7 +10,7 @@ import { OPPONENTS, PLAYER_LOOKS, opponentOf } from "./game/characters";
 import { Fight, escapeHtml, type FightResult } from "./game/fight";
 import { Sessions, recordWin, type Session } from "./storage";
 import { VisionClient, now, type Move } from "./vision/client";
-import { HandPointer, StickyTargets, type Point } from "./vision/pointer";
+import { HandPointer, StickyTargets, type Point, type Reach } from "./vision/pointer";
 
 const sessions = new Sessions();
 const sound = new Sound();
@@ -72,7 +72,6 @@ function titleScreen(): void {
   show(`
     <div class="title-screen">
       <h1><span class="jp">かな</span> KANA BOXING <span class="jp">カナ</span></h1>
-      <p class="tagline">Read the letter. Throw the right punch. Win the fight.</p>
       <div class="menu">
         ${last ? `<button class="primary continue">Continue as ${escapeHtml(last.name)}</button>` : ""}
         <button class="${last ? "" : "primary"} sessions">${last ? "Sessions" : "Start"}</button>
@@ -290,30 +289,51 @@ const BONES = [
 
 function drawPanel(): void {
   const active = vision.state !== "off";
+  const dialog = fight === null || fight.paused;
   panel.classList.toggle("visible", active && (fight !== null || screen.classList.contains("visible")));
-  panel.classList.toggle("menu", fight === null);
+  // NOTE: In the dialogues the camera covers the whole screen, see-through, behind them: the player points at what they see.
+  panel.classList.toggle("full", dialog);
+  document.body.classList.toggle("camera-behind", active && dialog && panel.classList.contains("visible"));
   if (!active) {
     return;
   }
+  const w = dialog ? window.innerWidth : 320;
+  const h = dialog ? window.innerHeight : 240;
+  if (panel.width !== w || panel.height !== h) {
+    panel.width = w;
+    panel.height = h;
+  }
   const g = panel.getContext("2d")!;
-  const w = panel.width;
-  const h = panel.height;
+  const pose = vision.latest;
+  const fw = vision.video.videoWidth || pose?.width || 640;
+  const fh = vision.video.videoHeight || pose?.height || 480;
+  // NOTE: The part of the camera picture to show: while pointing, the reach of the hand, through which the cursor
+  // moves, so that the hand is right under it; else all of it (cut to the shape of the screen when it covers it).
+  let view: Reach = { x0: 0, y0: 0, w: fw, h: fh };
+  if (dialog && pointer.reach !== null) {
+    view = pointer.reach;
+  } else if (dialog) {
+    const aspect = w / h;
+    view = fw / fh > aspect ? { x0: (fw - fh * aspect) / 2, y0: 0, w: fh * aspect, h: fh } : { x0: 0, y0: (fh - fw / aspect) / 2, w: fw, h: fw / aspect };
+  }
+  const pixel = view.w / w;
   g.save();
   g.clearRect(0, 0, w, h);
   // NOTE: Mirrored, so that the player sees themselves as in a mirror.
   g.translate(w, 0);
   g.scale(-1, 1);
+  g.scale(w / view.w, h / view.h);
+  g.translate(-view.x0, -view.y0);
   if (vision.video.readyState >= 2) {
-    g.globalAlpha = 0.75;
-    g.drawImage(vision.video, 0, 0, w, h);
+    g.globalAlpha = dialog ? 1 : 0.75;
+    g.drawImage(vision.video, 0, 0, fw, fh);
     g.globalAlpha = 1;
   }
-  const pose = vision.latest;
   if (pose?.keypoints && now() - pose.timestamp < 0.5) {
-    const sx = w / pose.width;
-    const sy = h / pose.height;
+    const sx = fw / pose.width;
+    const sy = fh / pose.height;
     const k = pose.keypoints;
-    g.lineWidth = 3;
+    g.lineWidth = 3 * pixel;
     g.strokeStyle = "#7df9ff";
     g.shadowColor = "#00e5ff";
     g.shadowBlur = 8;
@@ -331,17 +351,17 @@ function drawPanel(): void {
       if (k[i * 3 + 2] < 0.3) continue;
       g.fillStyle = color;
       g.beginPath();
-      g.arc(k[i * 3] * sx, k[i * 3 + 1] * sy, 9, 0, Math.PI * 2);
+      g.arc(k[i * 3] * sx, k[i * 3 + 1] * sy, 9 * pixel, 0, Math.PI * 2);
       g.fill();
     }
   }
   if (pose?.heads && pose.hands && now() - pose.timestamp < 0.5) {
     // NOTE: While pointing: the head and the hands which YOLOX sees.
-    const sx = w / pose.width;
-    const sy = h / pose.height;
+    const sx = fw / pose.width;
+    const sy = fh / pose.height;
     const draw = (flat: number[], color: string) => {
       g.strokeStyle = color;
-      g.lineWidth = 3;
+      g.lineWidth = 3 * pixel;
       for (let i = 0; i + 4 < flat.length; i += 5) {
         g.strokeRect(flat[i] * sx, flat[i + 1] * sy, (flat[i + 2] - flat[i]) * sx, (flat[i + 3] - flat[i + 1]) * sy);
       }
@@ -363,13 +383,14 @@ function drawPanel(): void {
     label = PUNCH_LABELS[lastMove.move.name as Punch] ?? lastMove.move.name.replace("_", " ").toUpperCase();
     color = "#ffd23f";
   }
-  g.font = "900 28px 'Arial Black', Impact, sans-serif";
+  const size = dialog ? Math.round(h * 0.045) : 28;
+  g.font = `900 ${size}px 'Arial Black', Impact, sans-serif`;
   g.textAlign = "center";
-  g.lineWidth = 6;
+  g.lineWidth = size / 4.5;
   g.strokeStyle = "rgba(0,0,0,0.8)";
-  g.strokeText(label, w / 2, h - 16);
+  g.strokeText(label, w / 2, h - size * 0.6);
   g.fillStyle = color;
-  g.fillText(label, w / 2, h - 16);
+  g.fillText(label, w / 2, h - size * 0.6);
 }
 
 // ---------------------------------------------------------------- pointing with a hand
@@ -379,8 +400,25 @@ function drawPanel(): void {
 // button, and holding it there clicks.
 const pointer = new HandPointer();
 const sticky = new StickyTargets<HTMLElement>((el) => el.getBoundingClientRect());
+// NOTE: The cursor is a boxing glove, with a ring around it which fills up as the click comes.
 const cursor = document.createElement("div");
 cursor.className = "hand-cursor";
+cursor.innerHTML = `
+  <div class="ring"></div>
+  <svg class="glove" viewBox="0 0 100 100" aria-hidden="true">
+    <defs>
+      <radialGradient id="glove-shine" cx="0.38" cy="0.3" r="0.75">
+        <stop offset="0" stop-color="#ff9aab" />
+        <stop offset="0.45" stop-color="#e5173f" />
+        <stop offset="1" stop-color="#6e0016" />
+      </radialGradient>
+    </defs>
+    <rect x="31" y="66" width="38" height="26" rx="6" fill="#f4f4f4" stroke="#9a9a9a" stroke-width="2" />
+    <path d="M38 72 L62 86 M62 72 L38 86" stroke="#b0b0b0" stroke-width="2.5" />
+    <path d="M29 70 C13 60 12 30 28 17 C41 6 67 6 78 19 C89 32 87 57 73 70 Z" fill="url(#glove-shine)" stroke="#4a000e" stroke-width="2.5" />
+    <path d="M30 62 C16 58 14 42 22 36 C29 31 37 36 37 44 C37 50 34 56 30 62 Z" fill="url(#glove-shine)" stroke="#4a000e" stroke-width="2.5" />
+    <ellipse cx="46" cy="24" rx="13" ry="6" fill="#fff" opacity="0.55" transform="rotate(-18 46 24)" />
+  </svg>`;
 document.body.appendChild(cursor);
 let pointedMessage: unknown = null;
 let point: Point | null = null;
@@ -393,6 +431,7 @@ function clickTargets(): HTMLElement[] {
 }
 
 function updatePointing(dt: number): void {
+  pointer.aspect = window.innerWidth / Math.max(1, window.innerHeight);
   const dialog = fight === null ? screen.classList.contains("visible") : fight.paused;
   vision.setPointing(vision.state !== "off" && dialog);
   const message = vision.latest;

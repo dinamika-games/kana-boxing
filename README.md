@@ -13,6 +13,7 @@ Beat the opponent to win the level and open the next one.
   WebGPU is off by default in Chrome on Linux: enable `chrome://flags/#enable-unsafe-webgpu` and `chrome://flags/#enable-vulkan`.
   The worker reads the camera straight from its stream and always takes the newest frame.
 * In the dialogues (the levels, the results, the pause), you point with a raised hand instead: YOLOX-Body-Head-Hand (nano, also from Auslender) finds your head and hands, and the reach of your arm around your head maps onto the whole screen.
+  The camera picture covers the whole screen behind the dialogue, drawn through the same reach, so that your hand is right under the glove cursor, which the 1 € filter steadies.
   The cursor sticks to the nearest button; hold it there for a second to press it.
   The fight uses only the pose, the dialogues only YOLOX.
   Without a camera, use the keys (Q, E, A, D or 1–4) or tap the readings.

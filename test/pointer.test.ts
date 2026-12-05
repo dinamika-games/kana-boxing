@@ -1,12 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { HandPointer, StickyTargets, distanceTo } from "../src/vision/pointer";
+import { HandPointer, OneEuroFilter, StickyTargets, distanceTo } from "../src/vision/pointer";
 
 const head = [300, 100, 340, 150, 0.9]; // 50 px high, its middle at (320, 125)
 
 describe("hand pointer", () => {
   it("maps the raised hand mirrored onto the screen", () => {
     const p = new HandPointer();
-    p.smoothing = 1;
     // NOTE: A hand to the right in the camera (the player's left) is on the left of the screen.
     const right = p.update(0, head, [420, 90, 450, 120, 0.8])!;
     expect(right.x).toBeLessThan(0.3);
@@ -22,14 +21,45 @@ describe("hand pointer", () => {
     expect(p.update(0.1, head, [310, 110, 330, 130, 0.8])).toBeNull();
   });
 
+  it("maps through the reach which the camera picture is drawn with", () => {
+    const p = new HandPointer();
+    const point = p.update(0, head, [420, 90, 450, 120, 0.8])!;
+    const r = p.reach!;
+    expect(r.w / r.h).toBeCloseTo(16 / 9, 5);
+    // NOTE: The middle of the hand, mirrored through the reach, is the point.
+    expect(1 - (435 - r.x0) / r.w).toBeCloseTo(point.x, 5);
+    expect((105 - r.y0) / r.h).toBeCloseTo(point.y, 5);
+  });
+
   it("follows the same hand and sees nothing without a head", () => {
     const p = new HandPointer();
-    p.smoothing = 1;
     p.update(0, head, [420, 90, 450, 120, 0.8]);
     // NOTE: The other hand is higher, but the first one is still there.
     const a = p.update(0.03, head, [190, 40, 220, 70, 0.8, 425, 95, 455, 125, 0.8])!;
     expect(a.x).toBeLessThan(0.3);
     expect(p.update(1, [], [420, 90, 450, 120, 0.8])).toBeNull();
+  });
+});
+
+describe("1 € filter", () => {
+  it("steadies the jitter of a hand held still", () => {
+    const f = new OneEuroFilter();
+    let worst = 0;
+    for (let i = 0; i < 60; i++) {
+      const out = f.filter(i / 10, 0.5 + (i % 2 === 0 ? 0.02 : -0.02));
+      if (i > 10) worst = Math.max(worst, Math.abs(out - 0.5));
+    }
+    expect(worst).toBeLessThan(0.01);
+  });
+
+  it("follows a quick move with little lag", () => {
+    const f = new OneEuroFilter();
+    let out = 0;
+    for (let i = 0; i <= 10; i++) {
+      out = f.filter(i / 10, i / 10);
+    }
+    // NOTE: Moving at 1 screen per second, it trails by less than a tenth of the screen.
+    expect(1 - out).toBeLessThan(0.1);
   });
 });
 
