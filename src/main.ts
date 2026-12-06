@@ -48,14 +48,17 @@ window.addEventListener("keydown", () => sound.unlock());
 let autoNext = 0;
 const AUTO_NEXT_SECONDS = 15;
 
-function show(html: string): void {
+/** Show a screen; with backdrop, over the picture of the arena instead of the 3D one. */
+function show(html: string, backdrop = false): void {
   clearInterval(autoNext);
   screen.innerHTML = html;
   screen.classList.add("visible");
+  document.body.classList.toggle("backdrop", backdrop);
 }
 
 function hide(): void {
   clearInterval(autoNext);
+  document.body.classList.remove("backdrop");
   screen.classList.remove("visible");
   screen.innerHTML = "";
 }
@@ -160,7 +163,7 @@ function levelsScreen(): void {
     })
     .join("");
   show(`
-    <div class="panel-screen wide">
+    <div class="panel-screen wide levels-screen">
       <div class="levels-head">
         <h2>${escapeHtml(s.name)}</h2>
         <div class="tabs">
@@ -179,7 +182,7 @@ function levelsScreen(): void {
       } Time to answer now: <b>${s.timing[s.input].limit.toFixed(1)} s</b> a kana, <b>${s.timing[`${s.input}-words`].limit.toFixed(1)} s</b> a word (it adapts to you).</p>
       <div class="levels">${cards}</div>
       <button class="back">Sessions</button>
-    </div>`);
+    </div>`, true);
   on(".tab[data-script]", "click", (el) => {
     s.script = el.dataset.script as Script;
     sessions.touch(s);

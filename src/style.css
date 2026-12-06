@@ -330,6 +330,93 @@ button.primary:hover {
   letter-spacing: 0;
 }
 
+/* ---------------------------------------------------------------- the picture behind the levels */
+
+/* NOTE: Over the 3D arena, but under the camera, which covers the dialogues see-through when the player points. */
+#backdrop {
+  position: fixed;
+  inset: 0;
+  display: none;
+  background: #05060f url("./images/levels.webp") center / cover no-repeat;
+  z-index: 2;
+}
+
+body.backdrop #backdrop {
+  display: block;
+}
+
+body.backdrop #screen {
+  background: linear-gradient(rgba(5, 6, 15, 0.55), rgba(5, 6, 15, 0.1) 35%, rgba(5, 6, 15, 0.1) 70%, rgba(5, 6, 15, 0.6));
+}
+
+/* NOTE: No box of its own: the levels stand in the arena. */
+body.backdrop .levels-screen,
+body.backdrop.camera-behind .levels-screen {
+  background: transparent;
+  border: none;
+  box-shadow: none;
+  padding-top: 0.4em;
+}
+
+.levels-screen .levels-head {
+  padding: 0.5em 0.9em;
+  border-radius: 0.8em;
+  border: 2px solid rgba(255, 210, 63, 0.45);
+  background: rgba(8, 10, 24, 0.8);
+}
+
+.levels-screen .how {
+  padding: 0.5em 0.9em;
+  border-radius: 0.6em;
+  background: rgba(8, 10, 24, 0.7);
+}
+
+.levels-screen .level {
+  background: linear-gradient(160deg, rgba(47, 107, 255, 0.3), rgba(10, 12, 30, 0.88));
+  backdrop-filter: blur(4px);
+}
+
+.levels-screen .level.next {
+  background: linear-gradient(160deg, rgba(229, 23, 63, 0.55), rgba(10, 12, 30, 0.88));
+}
+
+.levels-screen .level.locked {
+  opacity: 0.7;
+}
+
+.levels-screen > .back {
+  background: rgba(8, 10, 24, 0.8);
+}
+
+/* NOTE: Wide enough: the levels to the left and the right of the boxer, who stands in the middle of the picture. */
+@media (min-aspect-ratio: 3/2) {
+  /* NOTE: The head in one bar and the help small, so that the boxer shows from the head down. */
+  .levels-screen .levels-head {
+    flex-wrap: nowrap;
+    font-size: 0.78em;
+  }
+
+  .levels-screen .how {
+    font-size: 0.72em;
+    margin: 0.6em 0 0;
+  }
+
+  .levels-screen .levels {
+    grid-template-columns: repeat(3, minmax(0, 1fr)) 26vw repeat(3, minmax(0, 1fr));
+    font-size: 0.72em;
+  }
+
+  .levels-screen .level .sample {
+    padding-right: 1.2em;
+  }
+
+  .levels-screen .levels::before {
+    content: "";
+    grid-column: 4;
+    grid-row: 1 / span 4;
+  }
+}
+
 .result h2 {
   font-size: 3em;
 }
