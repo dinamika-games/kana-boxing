@@ -2,6 +2,8 @@
 
 Box and learn the letters of the Japanese alphabet.
 
+> **🥊 Play: <https://dinamika-games.github.io/kana-boxing/>**
+
 A kana shows up — hiragana or katakana — with four readings, all of them real readings (Hepburn: shi, chi, tsu, fu): the right one, that of a kana which looks or sounds alike, and two of other kana of the level.
 Each reading sits on a punch: **left hook, right hook, left uppercut, right uppercut**.
 Throw the right punch in time, and your boxer lands it on the opponent; pick wrong or too late, and you take one on the chin.
@@ -42,6 +44,7 @@ The webcam needs `localhost` or HTTPS.
 
 * `npm test` runs the tests, among them the parity tests of the vision ported from Auslender (the XGBoost trees and the move features against the cases of its training, and RTMO and RTMPose on its test picture).
 * `npm run typecheck` checks the types.
+* Pushing a tag `v*` tests and builds the game, attaches it as a zip to the GitHub Release and deploys it to GitHub Pages; running the Release workflow by hand deploys without a release.
 * `?demo=fight` starts a fight at once; `?demo=pose` lets you step the boxers from the console (`kb.arena.player.play("hook_left"); kb.step(0.05)`).
 
 The code:

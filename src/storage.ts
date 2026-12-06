@@ -32,7 +32,7 @@ interface Store {
   sessions: Session[];
 }
 
-const KEY = "box-hiragana-katakana";
+const KEY = "kana-boxing";
 
 /** The storage, injectable for the tests. */
 export interface KeyValue {

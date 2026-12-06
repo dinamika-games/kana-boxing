@@ -1,5 +1,5 @@
 {
-  "name": "box-hiragana-katakana",
+  "name": "kana-boxing",
   "version": "1.0.0",
   "description": "Box and learn the letters of the Japanese alphabet.",
   "scripts": {
@@ -12,15 +12,15 @@
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/dinamika-games/box-hiragana-katakana.git"
+    "url": "git+https://github.com/dinamika-games/kana-boxing.git"
   },
   "author": "",
   "license": "MIT",
   "type": "module",
   "bugs": {
-    "url": "https://github.com/dinamika-games/box-hiragana-katakana/issues"
+    "url": "https://github.com/dinamika-games/kana-boxing/issues"
   },
-  "homepage": "https://github.com/dinamika-games/box-hiragana-katakana#readme",
+  "homepage": "https://github.com/dinamika-games/kana-boxing#readme",
   "dependencies": {
     "onnxruntime-web": "^1.31.1",
     "three": "^0.187.0"

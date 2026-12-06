@@ -107,7 +107,7 @@ describe("sessions", () => {
 
   it("survive damaged storage", () => {
     const backend = memory();
-    backend.setItem("box-hiragana-katakana", "{not json");
+    backend.setItem("kana-boxing", "{not json");
     expect(new Sessions(backend).list()).toEqual([]);
   });
 });
