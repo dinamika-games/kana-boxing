@@ -32,6 +32,5 @@
     "fight-floor-20261114-201645.jsonl",
     "fight-floor-20261114-203041.jsonl"
   ],
-  "samples": 315702,
-  "note": "Made with dev/moves/ml/export.py; see dev/moves/ml/README.md."
+  "samples": 315702
 }

@@ -1,6 +1,5 @@
 // RTMPose-t, the top-down pose estimator which follows the player on every
-// frame in the box of their previous pose. Ported from Auslender
-// (scenes/vision/core/RtmPoseTracker.cs). This is exactly how the poses were
+// frame in the box of their previous pose. This is exactly how the poses were
 // made on which the move classifier was trained, so keep the two the same.
 
 import { KEYPOINT_COUNT, type Frame, type Keypoint, type Pose } from "./pose";

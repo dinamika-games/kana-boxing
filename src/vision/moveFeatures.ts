@@ -1,7 +1,6 @@
-// Turn the stream of body poses into the input of the move classifier, as the
-// training of Auslender (dev/moves/ml) computes it. Ported from
-// scenes/vision/core/MoveFeatures.cs; the parity test checks it against the
-// cases which the Python of the training made.
+// Turn the stream of body poses into the input of the move classifier, as its
+// training computes it; the parity test checks it against the cases which the
+// Python of the training made.
 //
 // The poses are resampled at fixed times back from now (the offsets), by
 // linear interpolation, so the frame rate does not matter. Each is relative to

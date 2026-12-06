@@ -1,5 +1,5 @@
 /// <reference lib="webworker" />
-// The vision, off the main thread, as Auslender's pose thread: RTMPose-t
+// The vision, off the main thread: RTMPose-t
 // follows the player on every frame in the box of their last pose; RTMO finds
 // the player at the start and whenever they were lost. Each pose goes to the
 // move classifier, whose moves go back to the game.

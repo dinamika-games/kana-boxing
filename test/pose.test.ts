@@ -15,7 +15,7 @@ async function rtmo(frameName: string): Promise<Pose | null> {
 }
 
 describe("pose", () => {
-  it("letterboxes as Auslender", () => {
+  it("letterboxes the frame", () => {
     const box = new Letterbox(640, 480, 416);
     expect(box.scale).toBeCloseTo(0.65, 3);
     expect(box.padX).toBeCloseTo(0, 3);

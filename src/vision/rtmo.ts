@@ -1,6 +1,5 @@
 // RTMO, the one-stage pose estimator: finds all the persons in the picture.
-// Ported from Auslender (scenes/vision/core/RtmoPoseEstimator.cs); see
-// public/models/rtmo/rtmo.json. The inference itself is injected, so that the
+// See public/models/rtmo/rtmo.json. The inference itself is injected, so that the
 // same code runs in the browser and in the tests.
 
 import { KEYPOINT_COUNT, type Frame, type Keypoint, type Pose } from "./pose";
@@ -30,7 +29,7 @@ export class Letterbox {
 
 /**
  * Fit the frame into the planar BGR float input of the model, keeping the
- * aspect ratio, centered and padded with 114 (bilinear, as in Auslender).
+ * aspect ratio, centered and padded with 114 (bilinear, as in the training).
  */
 export function rtmoPreprocess(frame: Frame, size: number, target: Float32Array): Letterbox {
   const plane = size * size;

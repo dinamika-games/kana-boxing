@@ -9,7 +9,7 @@ function load(): MoveClassifier {
 }
 
 describe("MoveClassifier", () => {
-  it("loads the trained model of Auslender", () => {
+  it("loads the trained model", () => {
     const classifier = load();
     expect(classifier.classes).toContain("hook_left");
     expect(classifier.classes).toContain("uppercut_right");

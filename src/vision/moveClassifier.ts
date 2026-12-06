@@ -1,6 +1,5 @@
-// Find the moves of the player from their poses, with the XGBoost model which
-// Auslender trained on labelled recordings (dev/moves/ml there). Ported from
-// scenes/vision/core/MoveClassifier.cs.
+// Find the moves of the player from their poses, with the XGBoost model
+// trained on labelled recordings.
 //
 // The classes form groups: the strikes of one side (straight, hook, uppercut,
 // kick of the left, say) are one group, every other move a group of its own. A

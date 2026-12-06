@@ -10,11 +10,11 @@ Throw the right punch in time, and your boxer lands it on the opponent; pick wro
 Beat the opponent to win the level and open the next one.
 
 * **Motion controls:** stand 2.5–3 m in front of the webcam, with your whole body in the picture, and really throw the punches.
-  The vision is that of [Auslender](../auslender): RTMO finds you, RTMPose-t follows you on every frame, and Auslender's trained move classifier (XGBoost) recognizes the hooks and uppercuts.
+  RTMO finds you, RTMPose-t follows you on every frame, and a trained move classifier (XGBoost) recognizes the hooks and uppercuts.
   The networks run on the graphics card where the browser offers WebGPU, else on the CPU.
   WebGPU is off by default in Chrome on Linux: enable `chrome://flags/#enable-unsafe-webgpu` and `chrome://flags/#enable-vulkan`.
   The worker reads the camera straight from its stream and always takes the newest frame.
-* In the dialogues (the levels, the results, the pause), you point with a raised hand instead: YOLOX-Body-Head-Hand (nano, also from Auslender) finds your head and hands, and the reach of your arm around your head maps onto the whole screen.
+* In the dialogues (the levels, the results, the pause), you point with a raised hand instead: YOLOX-Body-Head-Hand (nano) finds your head and hands, and the reach of your arm around your head maps onto the whole screen.
   The camera picture covers the whole screen behind the dialogue, drawn through the same reach, so that your hand is right under the glove cursor, which the 1 € filter steadies.
   The cursor sticks to the nearest button; hold it there for a second to press it.
   The fight uses only the pose, the dialogues only YOLOX.
@@ -42,15 +42,15 @@ The webcam needs `localhost` or HTTPS.
 
 ## Development
 
-* `npm test` runs the tests, among them the parity tests of the vision ported from Auslender (the XGBoost trees and the move features against the cases of its training, and RTMO and RTMPose on its test picture).
+* `npm test` runs the tests, among them the parity tests of the vision (the XGBoost trees and the move features against the cases of its training, and RTMO and RTMPose on its test picture).
 * `npm run typecheck` checks the types.
 * Pushing a tag `v*` tests and builds the game, attaches it as a zip to the GitHub Release and deploys it to GitHub Pages; running the Release workflow by hand deploys without a release.
 * `?demo=fight` starts a fight at once; `?demo=pose` lets you step the boxers from the console (`kb.arena.player.play("hook_left"); kb.step(0.05)`).
 
 The code:
 
-* `src/vision/`: the pose estimation and the move classifier, ported from Auslender's `scenes/vision/core/` (C#); they run in a web worker.
+* `src/vision/`: the pose estimation and the move classifier; they run in a web worker.
 * `src/kana/`: the kana, the levels, the questions and the adaptive timing.
 * `src/game/`: the arena, the boxers (faceted polygons, posed by inverse kinematics), the sounds (synthesized) and the fight.
 * `src/storage.ts`: the sessions.
-* `public/models/`: the models, from Auslender, with their licenses (RTMO, RTMPose and YOLOX: Apache-2.0).
+* `public/models/`: the models, with their licenses (RTMO, RTMPose and YOLOX: Apache-2.0).

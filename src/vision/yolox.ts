@@ -1,6 +1,5 @@
 // YOLOX-Body-Head-Hand (nano), which finds the hands on every frame, fast,
-// for pointing at the buttons. Ported from Auslender
-// (scenes/vision/core/YoloxHeadDetector.cs); see
+// for pointing at the buttons; see
 // public/models/yolox/yolox_n_body_head_hand.json.
 //
 // The frame sits in the top-left corner of the input, padded at the bottom and

@@ -1,6 +1,5 @@
-// The body pose: the 17 COCO key points, ported from Auslender
-// (scenes/vision/core/Pose.cs). Pure TypeScript, no browser dependencies, so
-// that the tests run it in Node.
+// The body pose: the 17 COCO key points. Pure TypeScript, no browser
+// dependencies, so that the tests run it in Node.
 
 export const KEYPOINT_COUNT = 17;
 

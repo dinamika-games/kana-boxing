@@ -1,6 +1,5 @@
 // Evaluate a multi-class XGBoost model (multi:softprob) as XGBoost saves it as
-// JSON, without XGBoost. Ported from Auslender
-// (scenes/vision/core/GradientBoostedTrees.cs): each tree adds its leaf to the
+// JSON, without XGBoost: each tree adds its leaf to the
 // margin of its class; a node goes left if the feature is less than its split
 // condition, and to its default side if the feature is missing (NaN). The
 // probabilities are the softmax of the margins. The trees are flattened into
