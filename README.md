@@ -1,5 +1,7 @@
 # Kana Boxing
 
+![A fight in the first hiragana level: a kana shows up with four readings on the punches, the player throws a hook or an uppercut in front of the webcam, the boxer lands it or takes one, while the camera panel in the corner shows the player with their pose](docs/gameplay.gif)
+
 Box and learn the letters of the Japanese alphabet.
 
 > **🥊 Play: <https://dinamika-games.github.io/kana-boxing/>**
